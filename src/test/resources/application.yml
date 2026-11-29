@@ -1,0 +1,30 @@
+spring:
+  cloud:
+    config:
+      enabled: false
+  config:
+    import: ""
+
+cazka:
+  security:
+    jwt:
+      issuer: cazka-auth-service
+  gateway:
+    cors:
+      allowed-origins:
+        - http://localhost:3000
+      allowed-methods:
+        - GET
+        - POST
+        - PATCH
+        - OPTIONS
+      allowed-headers:
+        - Authorization
+        - Content-Type
+        - X-Request-Id
+        - Accept
+      exposed-headers:
+        - X-Request-Id
+        - Content-Disposition
+      allow-credentials: false
+      max-age-seconds: 3600

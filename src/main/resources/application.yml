@@ -1,0 +1,12 @@
+spring:
+  application:
+    name: api-gateway
+  profiles:
+    active:
+      - jwt
+      - observability
+  threads:
+    virtual:
+      enabled: true
+  config:
+    import: optional:configserver:${CAZKA_CONFIG_SERVER_URI:http://localhost:8888}
