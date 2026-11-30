@@ -70,7 +70,31 @@ public class PublicRouteCatalog {
                                                 HttpMethod.POST,
                                                 "/api/v1/auth/logout"),
                                         new EndpointSpec(
-                                                "API-AUTH-04", HttpMethod.GET, "/api/v1/auth/me"))),
+                                                "API-AUTH-04", HttpMethod.GET, "/api/v1/auth/me"),
+                                        new EndpointSpec(
+                                                "API-AUTH-05",
+                                                HttpMethod.PATCH,
+                                                "/api/v1/auth/me"),
+                                        new EndpointSpec(
+                                                "API-AUTH-06",
+                                                HttpMethod.PATCH,
+                                                "/api/v1/auth/me/password"),
+                                        new EndpointSpec(
+                                                "API-AUTH-07",
+                                                HttpMethod.GET,
+                                                "/api/v1/auth/users"),
+                                        new EndpointSpec(
+                                                "API-AUTH-08",
+                                                HttpMethod.POST,
+                                                "/api/v1/auth/users"),
+                                        new EndpointSpec(
+                                                "API-AUTH-09",
+                                                HttpMethod.PATCH,
+                                                "/api/v1/auth/users/{userId}"),
+                                        new EndpointSpec(
+                                                "API-AUTH-10",
+                                                HttpMethod.DELETE,
+                                                "/api/v1/auth/users/{userId}"))),
                         // Conflict A: Core locker operations MUST precede Registry
                         // /api/v1/lockers/**
                         new RouteGroup(
