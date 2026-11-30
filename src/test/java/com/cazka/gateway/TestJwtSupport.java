@@ -15,6 +15,7 @@ import java.util.Base64;
 import java.util.Date;
 import java.util.UUID;
 
+/** Ephemeral RSA-2048 key pair and RS256 JWT factory used exclusively by automated tests. */
 public final class TestJwtSupport {
 
     private static final KeyPair KEY_PAIR = generateKeyPair();

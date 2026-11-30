@@ -5,118 +5,87 @@ import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFu
 import static org.springframework.cloud.gateway.server.mvc.filter.BeforeFilterFunctions.uri;
 import static org.springframework.cloud.gateway.server.mvc.handler.GatewayRouterFunctions.route;
 import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFunctions.http;
-import static org.springframework.web.servlet.function.RequestPredicates.GET;
-import static org.springframework.web.servlet.function.RequestPredicates.PATCH;
-import static org.springframework.web.servlet.function.RequestPredicates.POST;
+import static org.springframework.web.servlet.function.RequestPredicates.method;
+import static org.springframework.web.servlet.function.RequestPredicates.path;
 
-import java.net.URI;
+import com.cazka.gateway.common.headers.GatewayHeaders;
+import com.cazka.gateway.routing.PublicRouteCatalog;
+import com.cazka.gateway.routing.PublicRouteCatalog.EndpointSpec;
+import com.cazka.gateway.routing.PublicRouteCatalog.RouteGroup;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.servlet.function.RequestPredicate;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
+/**
+ * Registers Spring Cloud Gateway Server WebMVC public routes from {@link PublicRouteCatalog} in
+ * deterministic precedence order and applies cross-cutting edge filters (trusted header stripping
+ * and {@code X-Request-Id} deduplication) alongside configured downstream HTTP timeouts.
+ */
 @Configuration
 public class GatewayRouteConfiguration {
 
+    /**
+     * Builds the ordered {@link RouterFunction} for every allowlisted public endpoint in {@link
+     * PublicRouteCatalog}.
+     */
     @Bean
-    public RouterFunction<ServerResponse> cazkaPublicRoutes(GatewayProperties properties) {
-        GatewayProperties.Routes r = properties.getGateway().getRoutes();
-
-        URI authUri = URI.create(r.getAuthServiceUri());
-        URI registryUri = URI.create(r.getDeviceRegistryServiceUri());
-        URI coreUri = URI.create(r.getCoreServiceUri());
-        URI billingUri = URI.create(r.getBillingServiceUri());
-        URI cardUri = URI.create(r.getCardServiceUri());
-        URI sessionUri = URI.create(r.getSessionServiceUri());
-        URI telemetryUri = URI.create(r.getTelemetryServiceUri());
-        URI analyticsUri = URI.create(r.getAnalyticsServiceUri());
-
-        return buildRoute(
-                        "auth-routes",
-                        POST("/api/v1/auth/login")
-                                .or(POST("/api/v1/auth/refresh"))
-                                .or(POST("/api/v1/auth/logout"))
-                                .or(GET("/api/v1/auth/me")),
-                        authUri)
-                // Conflict A: Core locker operations MUST precede Registry /api/v1/lockers/**
-                .and(
-                        buildRoute(
-                                "core-locker-routes",
-                                POST("/api/v1/lockers/{lockerId}/manual-unlock")
-                                        .or(PATCH("/api/v1/lockers/{lockerId}/service-status")),
-                                coreUri))
-                // Conflict B: Session realtime states MUST precede Registry /api/v1/stations/**
-                .and(
-                        buildRoute(
-                                "session-realtime-states-route",
-                                GET("/api/v1/stations/{stationId}/realtime-states"),
-                                sessionUri))
-                // Device Registry routes
-                .and(
-                        buildRoute(
-                                "registry-routes",
-                                GET("/api/v1/stations")
-                                        .or(POST("/api/v1/stations"))
-                                        .or(PATCH("/api/v1/stations/{stationId}"))
-                                        .or(GET("/api/v1/stations/{stationId}/lockers"))
-                                        .or(POST("/api/v1/stations/{stationId}/lockers"))
-                                        .or(POST("/api/v1/lockers/{lockerId}/replace-device"))
-                                        .or(PATCH("/api/v1/lockers/{lockerId}"))
-                                        .or(POST("/api/v1/devices/{deviceId}/revoke"))
-                                        .or(GET("/api/v1/registry/audit-logs")),
-                                registryUri))
-                // Billing routes
-                .and(
-                        buildRoute(
-                                "billing-routes",
-                                GET("/api/v1/tariffs/active")
-                                        .or(GET("/api/v1/tariffs/history"))
-                                        .or(POST("/api/v1/tariffs")),
-                                billingUri))
-                // Card routes (API-CRD-03 /topup intentionally omitted)
-                .and(
-                        buildRoute(
-                                "card-routes",
-                                GET("/api/v1/cards")
-                                        .or(POST("/api/v1/cards"))
-                                        .or(PATCH("/api/v1/cards/{cardId}/status")),
-                                cardUri))
-                // Session routes (includes CSV export API-SES-02)
-                .and(
-                        buildRoute(
-                                "session-routes",
-                                GET("/api/v1/sessions")
-                                        .or(GET("/api/v1/sessions/export-csv"))
-                                        .or(GET("/api/v1/sessions/{sessionId}")),
-                                sessionUri))
-                // Telemetry routes (API-TEL-02/03 /thresholds intentionally omitted)
-                .and(
-                        buildRoute(
-                                "telemetry-routes",
-                                GET("/api/v1/telemetry/sessions/{sessionId}/power-curve"),
-                                telemetryUri))
-                // Analytics routes
-                .and(
-                        buildRoute(
-                                "analytics-routes",
-                                GET("/api/v1/analytics/realtime-overview")
-                                        .or(GET("/api/v1/analytics/period-summary"))
-                                        .or(GET("/api/v1/analytics/trends"))
-                                        .or(GET("/api/v1/analytics/utilization")),
-                                analyticsUri));
+    public RouterFunction<ServerResponse> cazkaPublicRoutes(PublicRouteCatalog catalog) {
+        RouterFunction<ServerResponse> composite = null;
+        for (RouteGroup group : catalog.getRouteGroups()) {
+            RouterFunction<ServerResponse> groupRoute = buildRoute(group);
+            composite = composite == null ? groupRoute : composite.and(groupRoute);
+        }
+        if (composite == null) {
+            throw new IllegalStateException("PublicRouteCatalog must define at least one route");
+        }
+        return composite;
     }
 
-    private RouterFunction<ServerResponse> buildRoute(
-            String routeId, RequestPredicate predicate, URI targetUri) {
-        return route(routeId)
-                .route(predicate, http())
-                .before(uri(targetUri))
-                .before(removeRequestHeader("X-User-Id"))
-                .before(removeRequestHeader("X-Username"))
-                .before(removeRequestHeader("X-User-Role"))
-                .before(removeRequestHeader("X-Authenticated-User"))
-                .after(removeResponseHeader("X-Request-Id"))
-                .build();
+    /**
+     * Provides the {@link ClientHttpRequestFactory} consumed by Spring Cloud Gateway Server WebMVC
+     * with connect and read timeouts bound from {@code cazka.gateway.http.*}.
+     */
+    @Bean
+    public ClientHttpRequestFactory gatewayClientHttpRequestFactory(GatewayProperties properties) {
+        GatewayProperties.Http httpProps = properties.getGateway().getHttp();
+        HttpClient httpClient =
+                HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofMillis(httpProps.getConnectTimeoutMs()))
+                        .build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(Duration.ofMillis(httpProps.getReadTimeoutMs()));
+        return requestFactory;
+    }
+
+    private RouterFunction<ServerResponse> buildRoute(RouteGroup group) {
+        RequestPredicate predicate = toPredicate(group);
+        var builder =
+                route(group.getRouteId())
+                        .route(predicate, http())
+                        .before(uri(group.getTargetUri()));
+        for (String untrustedHeader : GatewayHeaders.UNTRUSTED_IDENTITY_HEADERS) {
+            builder = builder.before(removeRequestHeader(untrustedHeader));
+        }
+        return builder.after(removeResponseHeader(GatewayHeaders.REQUEST_ID)).build();
+    }
+
+    private RequestPredicate toPredicate(RouteGroup group) {
+        RequestPredicate combined = null;
+        for (EndpointSpec endpoint : group.getEndpoints()) {
+            RequestPredicate single =
+                    method(endpoint.getMethod()).and(path(endpoint.getPathPattern()));
+            combined = combined == null ? single : combined.or(single);
+        }
+        if (combined == null) {
+            throw new IllegalStateException(
+                    "Route group must contain at least one endpoint: " + group.getRouteId());
+        }
+        return combined;
     }
 }

@@ -9,4 +9,9 @@ spring:
     virtual:
       enabled: true
   config:
-    import: optional:configserver:${CAZKA_CONFIG_SERVER_URI:http://localhost:8888}
+    import: "configserver:${CAZKA_CONFIG_SERVER_URI:http://localhost:8888}"
+  cloud:
+    config:
+      fail-fast: ${CAZKA_CONFIG_FAIL_FAST:true}
+      request-connect-timeout: ${CAZKA_CONFIG_CONNECT_TIMEOUT_MS:2000}
+      request-read-timeout: ${CAZKA_CONFIG_READ_TIMEOUT_MS:5000}

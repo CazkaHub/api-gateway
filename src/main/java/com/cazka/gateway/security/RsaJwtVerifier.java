@@ -10,24 +10,43 @@ import java.security.KeyFactory;
 import java.security.interfaces.RSAPublicKey;
 import java.security.spec.X509EncodedKeySpec;
 import java.text.ParseException;
-import java.time.Instant;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.Date;
 import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
 import org.springframework.stereotype.Component;
 
+/**
+ * Verifies RS256 bearer access JWTs issued by {@code auth-service} at the API Gateway edge.
+ *
+ * <p>Validates the {@code RS256} algorithm header, RSA signature against the configured X.509
+ * public key, issuer ({@code iss}), expiration ({@code exp}), and required CAZKA claims ({@code
+ * sub}, {@code username}, and {@code role} in {@code OWNER}/{@code OPERATOR}).
+ */
 @Component
 public class RsaJwtVerifier {
 
     private final RSAPublicKey publicKey;
     private final String issuer;
+    private final Clock clock;
 
-    public RsaJwtVerifier(GatewayProperties properties) {
+    public RsaJwtVerifier(GatewayProperties properties, Clock clock) {
         GatewayProperties.Jwt jwt = properties.getSecurity().getJwt();
         this.issuer = jwt.getIssuer();
         this.publicKey = parsePublicKey(jwt.getPublicKey());
+        this.clock = clock;
     }
 
+    /**
+     * Parses and verifies the given compact JWT string.
+     *
+     * @param token raw bearer access token without the {@code Bearer } prefix
+     * @return {@link VerificationResult} containing either the validated {@link JwtPrincipal} or a
+     *     CAZKA error code ({@code ERR_TOKEN_EXPIRED} / {@code ERR_UNAUTHORIZED})
+     */
     public VerificationResult verify(String token) {
         if (token == null || token.isBlank()) {
             return VerificationResult.unauthorized();
@@ -45,7 +64,7 @@ public class RsaJwtVerifier {
                 return VerificationResult.unauthorized();
             }
             Date exp = claims.getExpirationTime();
-            if (exp == null || !exp.toInstant().isAfter(Instant.now())) {
+            if (exp == null || !exp.toInstant().isAfter(clock.instant())) {
                 return VerificationResult.expired();
             }
             UUID userId = UUID.fromString(claims.getSubject());
@@ -82,15 +101,13 @@ public class RsaJwtVerifier {
         }
     }
 
+    /** Immutable outcome of an RS256 JWT verification attempt. */
+    @Getter
+    @AllArgsConstructor(access = AccessLevel.PRIVATE)
     public static class VerificationResult {
 
         private final JwtPrincipal principal;
         private final String errorCode;
-
-        private VerificationResult(JwtPrincipal principal, String errorCode) {
-            this.principal = principal;
-            this.errorCode = errorCode;
-        }
 
         public static VerificationResult valid(JwtPrincipal principal) {
             return new VerificationResult(principal, null);
@@ -106,14 +123,6 @@ public class RsaJwtVerifier {
 
         public boolean isValid() {
             return principal != null;
-        }
-
-        public JwtPrincipal getPrincipal() {
-            return principal;
-        }
-
-        public String getErrorCode() {
-            return errorCode;
         }
     }
 }

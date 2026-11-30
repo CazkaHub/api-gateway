@@ -1,6 +1,7 @@
 package com.cazka.gateway.config;
 
 import com.cazka.gateway.common.response.ApiErrorResponse;
+import com.cazka.gateway.observability.GatewayMetrics;
 import com.cazka.gateway.security.EdgeJwtAuthenticationFilter;
 import com.cazka.gateway.security.RsaJwtVerifier;
 import java.nio.charset.StandardCharsets;
@@ -21,14 +22,26 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 import tools.jackson.databind.ObjectMapper;
 
+/**
+ * Stateless Spring Security and central CORS configuration for the CAZKA API Gateway.
+ *
+ * <p>Permits CORS preflight requests, public health/info probes, and unauthenticated Auth login and
+ * refresh endpoints. All remaining {@code /api/v1/**} and sensitive {@code /actuator/**} endpoints
+ * require a valid RS256 bearer access JWT. Fine-grained role and resource authorization remains the
+ * responsibility of each owning downstream microservice.
+ */
 @Configuration
 public class SecurityConfiguration {
 
     @Bean
     public SecurityFilterChain securityFilterChain(
-            HttpSecurity http, RsaJwtVerifier jwtVerifier, ObjectMapper objectMapper, Clock clock) {
+            HttpSecurity http,
+            RsaJwtVerifier jwtVerifier,
+            ObjectMapper objectMapper,
+            GatewayMetrics metrics,
+            Clock clock) {
         EdgeJwtAuthenticationFilter jwtFilter =
-                new EdgeJwtAuthenticationFilter(jwtVerifier, objectMapper, clock);
+                new EdgeJwtAuthenticationFilter(jwtVerifier, objectMapper, metrics, clock);
 
         return http.csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
@@ -38,8 +51,11 @@ public class SecurityConfiguration {
                 .authorizeHttpRequests(auth ->
                         auth.requestMatchers(HttpMethod.OPTIONS, "/**")
                                 .permitAll()
-                                .requestMatchers("/actuator/health", "/actuator/health/**")
+                                .requestMatchers(
+                                        "/actuator/health", "/actuator/health/**", "/actuator/info")
                                 .permitAll()
+                                .requestMatchers("/actuator/**")
+                                .authenticated()
                                 .requestMatchers(
                                         HttpMethod.POST,
                                         "/api/v1/auth/login",
@@ -52,6 +68,7 @@ public class SecurityConfiguration {
                 .exceptionHandling(ex ->
                         ex.authenticationEntryPoint(
                                         (_, response, _) -> {
+                                            metrics.recordAuthRejected("ERR_UNAUTHORIZED");
                                             response.setStatus(HttpStatus.UNAUTHORIZED.value());
                                             response.setContentType(
                                                     MediaType.APPLICATION_JSON_VALUE);
@@ -60,7 +77,7 @@ public class SecurityConfiguration {
                                             ApiErrorResponse err =
                                                     ApiErrorResponse.of(
                                                             "ERR_UNAUTHORIZED",
-                                                            "Autentikasi diperlukan",
+                                                            "Authentication is required",
                                                             clock.instant());
                                             response.getWriter()
                                                     .write(objectMapper.writeValueAsString(err));
@@ -72,7 +89,7 @@ public class SecurityConfiguration {
                                     ApiErrorResponse err =
                                             ApiErrorResponse.of(
                                                     "ERR_FORBIDDEN_ROLE",
-                                                    "Akses ditolak",
+                                                    "Access denied",
                                                     clock.instant());
                                     response.getWriter()
                                             .write(objectMapper.writeValueAsString(err));
@@ -81,6 +98,7 @@ public class SecurityConfiguration {
                 .build();
     }
 
+    /** Builds the central CORS policy from {@code cazka.gateway.cors.*}. */
     @Bean
     public CorsConfigurationSource corsConfigurationSource(GatewayProperties properties) {
         GatewayProperties.Cors corsProps = properties.getGateway().getCors();

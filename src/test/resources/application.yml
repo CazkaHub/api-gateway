@@ -1,4 +1,6 @@
 spring:
+  application:
+    name: api-gateway
   cloud:
     config:
       enabled: false
@@ -6,10 +8,17 @@ spring:
     import: ""
 
 cazka:
+  environment: development
+  logging:
+    json:
+      enabled: ${CAZKA_LOG_JSON_ENABLED:true}
   security:
     jwt:
       issuer: cazka-auth-service
   gateway:
+    http:
+      connect-timeout-ms: 1000
+      read-timeout-ms: 1500
     cors:
       allowed-origins:
         - http://localhost:3000
@@ -28,3 +37,20 @@ cazka:
         - Content-Disposition
       allow-credentials: false
       max-age-seconds: 3600
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when_authorized
+      probes:
+        enabled: true
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  tracing:
+    enabled: false
