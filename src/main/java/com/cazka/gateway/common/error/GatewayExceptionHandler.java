@@ -36,12 +36,10 @@ public class GatewayExceptionHandler {
 
     @ExceptionHandler(NoResourceFoundException.class)
     public ResponseEntity<ApiErrorResponse> handleNotFound() {
-        return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                .body(
-                        ApiErrorResponse.of(
-                                "ERR_NOT_FOUND",
-                                "Endpoint or resource not found",
-                                clock.instant()));
+        return errorResponse(
+                HttpStatus.NOT_FOUND,
+                GatewayErrorCodes.NOT_FOUND,
+                "Endpoint or resource not found");
     }
 
     @ExceptionHandler(ResourceAccessException.class)
@@ -49,41 +47,41 @@ public class GatewayExceptionHandler {
             ResourceAccessException ex, HttpServletRequest request) {
         RouteMatch match = routeCatalog.resolve(request.getMethod(), request.getRequestURI());
         if (isTimeoutFailure(ex)) {
-            recordFailure(match, "ERR_GATEWAY_TIMEOUT", "Downstream gateway timeout", null);
-            return ResponseEntity.status(HttpStatus.GATEWAY_TIMEOUT)
-                    .body(
-                            ApiErrorResponse.of(
-                                    "ERR_GATEWAY_TIMEOUT",
-                                    "Downstream service did not respond in time",
-                                    clock.instant()));
+            recordFailure(
+                    match, GatewayErrorCodes.GATEWAY_TIMEOUT, "Downstream gateway timeout", null);
+            return errorResponse(
+                    HttpStatus.GATEWAY_TIMEOUT,
+                    GatewayErrorCodes.GATEWAY_TIMEOUT,
+                    "Downstream service did not respond in time");
         }
-        recordFailure(match, "ERR_BAD_GATEWAY", "Downstream service unreachable", null);
-        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
-                .body(
-                        ApiErrorResponse.of(
-                                "ERR_BAD_GATEWAY",
-                                "Downstream service is temporarily unreachable",
-                                clock.instant()));
+        recordFailure(match, GatewayErrorCodes.BAD_GATEWAY, "Downstream service unreachable", null);
+        return errorResponse(
+                HttpStatus.BAD_GATEWAY,
+                GatewayErrorCodes.BAD_GATEWAY,
+                "Downstream service is temporarily unreachable");
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiErrorResponse> handleUnexpected(
             Exception ex, HttpServletRequest request) {
         RouteMatch match = routeCatalog.resolve(request.getMethod(), request.getRequestURI());
-        recordFailure(match, "ERR_INTERNAL_SERVER", "Unhandled gateway exception", ex);
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(
-                        ApiErrorResponse.of(
-                                "ERR_INTERNAL_SERVER",
-                                "An internal error occurred in the API Gateway",
-                                clock.instant()));
+        recordFailure(match, GatewayErrorCodes.INTERNAL_SERVER, "Unhandled gateway exception", ex);
+        return errorResponse(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                GatewayErrorCodes.INTERNAL_SERVER,
+                "An internal error occurred in the API Gateway");
+    }
+
+    private ResponseEntity<ApiErrorResponse> errorResponse(
+            HttpStatus status, String errorCode, String message) {
+        return ResponseEntity.status(status)
+                .body(ApiErrorResponse.of(errorCode, message, clock.instant()));
     }
 
     private void recordFailure(
             RouteMatch match, String errorCode, String logMessage, Throwable ex) {
         metrics.recordDownstreamError(match.getRouteId(), match.getDownstreamService(), errorCode);
-        MDC.put("errorCode", errorCode);
-        try {
+        try (var _ = MDC.putCloseable("errorCode", errorCode)) {
             if (ex != null) {
                 log.error(
                         "{} routeId={} downstreamService={} errorCode={}",
@@ -100,8 +98,6 @@ public class GatewayExceptionHandler {
                         match.getDownstreamService(),
                         errorCode);
             }
-        } finally {
-            MDC.remove("errorCode");
         }
     }
 

@@ -1,16 +1,15 @@
 package com.cazka.gateway.config;
 
-import com.cazka.gateway.common.response.ApiErrorResponse;
+import com.cazka.gateway.common.error.GatewayErrorCodes;
+import com.cazka.gateway.common.error.GatewayErrorResponseWriter;
 import com.cazka.gateway.observability.GatewayMetrics;
 import com.cazka.gateway.security.EdgeJwtAuthenticationFilter;
-import com.cazka.gateway.security.RsaJwtVerifier;
-import java.nio.charset.StandardCharsets;
-import java.time.Clock;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
@@ -20,7 +19,6 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
-import tools.jackson.databind.ObjectMapper;
 
 /**
  * Stateless Spring Security and central CORS configuration for the CAZKA API Gateway.
@@ -31,18 +29,16 @@ import tools.jackson.databind.ObjectMapper;
  * responsibility of each owning downstream microservice.
  */
 @Configuration
+@RequiredArgsConstructor
 public class SecurityConfiguration {
 
-    @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http,
-            RsaJwtVerifier jwtVerifier,
-            ObjectMapper objectMapper,
-            GatewayMetrics metrics,
-            Clock clock) {
-        EdgeJwtAuthenticationFilter jwtFilter =
-                new EdgeJwtAuthenticationFilter(jwtVerifier, objectMapper, metrics, clock);
+    private final GatewayProperties properties;
+    private final EdgeJwtAuthenticationFilter edgeJwtAuthenticationFilter;
+    private final GatewayMetrics metrics;
+    private final GatewayErrorResponseWriter errorResponseWriter;
 
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http) {
         return http.csrf(AbstractHttpConfigurer::disable)
                 .cors(Customizer.withDefaults())
                 .httpBasic(AbstractHttpConfigurer::disable)
@@ -68,39 +64,41 @@ public class SecurityConfiguration {
                 .exceptionHandling(ex ->
                         ex.authenticationEntryPoint(
                                         (_, response, _) -> {
-                                            metrics.recordAuthRejected("ERR_UNAUTHORIZED");
-                                            response.setStatus(HttpStatus.UNAUTHORIZED.value());
-                                            response.setContentType(
-                                                    MediaType.APPLICATION_JSON_VALUE);
-                                            response.setCharacterEncoding(
-                                                    StandardCharsets.UTF_8.name());
-                                            ApiErrorResponse err =
-                                                    ApiErrorResponse.of(
-                                                            "ERR_UNAUTHORIZED",
-                                                            "Authentication is required",
-                                                            clock.instant());
-                                            response.getWriter()
-                                                    .write(objectMapper.writeValueAsString(err));
+                                            metrics.recordAuthRejected(
+                                                    GatewayErrorCodes.UNAUTHORIZED);
+                                            errorResponseWriter.write(
+                                                    response,
+                                                    HttpStatus.UNAUTHORIZED,
+                                                    GatewayErrorCodes.UNAUTHORIZED,
+                                                    "Authentication is required");
                                         })
-                                .accessDeniedHandler((_, response, _) -> {
-                                    response.setStatus(HttpStatus.FORBIDDEN.value());
-                                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-                                    response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-                                    ApiErrorResponse err =
-                                            ApiErrorResponse.of(
-                                                    "ERR_FORBIDDEN_ROLE",
-                                                    "Access denied",
-                                                    clock.instant());
-                                    response.getWriter()
-                                            .write(objectMapper.writeValueAsString(err));
-                                }))
-                .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
+                                .accessDeniedHandler((_, response, _) ->
+                                        errorResponseWriter.write(
+                                                response,
+                                                HttpStatus.FORBIDDEN,
+                                                GatewayErrorCodes.FORBIDDEN_ROLE,
+                                                "Access denied")))
+                .addFilterBefore(
+                        edgeJwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
+    }
+
+    /**
+     * Prevents Spring Boot from auto-registering {@link EdgeJwtAuthenticationFilter} in the root
+     * servlet filter chain so it executes exclusively within the Spring Security filter chain.
+     */
+    @Bean
+    public FilterRegistrationBean<EdgeJwtAuthenticationFilter>
+            edgeJwtAuthenticationFilterRegistration() {
+        FilterRegistrationBean<EdgeJwtAuthenticationFilter> registration =
+                new FilterRegistrationBean<>(edgeJwtAuthenticationFilter);
+        registration.setEnabled(false);
+        return registration;
     }
 
     /** Builds the central CORS policy from {@code cazka.gateway.cors.*}. */
     @Bean
-    public CorsConfigurationSource corsConfigurationSource(GatewayProperties properties) {
+    public CorsConfigurationSource corsConfigurationSource() {
         GatewayProperties.Cors corsProps = properties.getGateway().getCors();
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(corsProps.getAllowedOrigins());

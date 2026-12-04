@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -28,6 +29,7 @@ import org.springframework.util.StringUtils;
  * </ul>
  */
 @Component
+@RequiredArgsConstructor
 public class GatewayMetrics {
 
     public static final String METRIC_PREFIX = "cazka.gateway";
@@ -46,10 +48,6 @@ public class GatewayMetrics {
     private static final String UNKNOWN = "unknown";
 
     private final MeterRegistry registry;
-
-    public GatewayMetrics(MeterRegistry registry) {
-        this.registry = registry;
-    }
 
     public void recordHttpRequest(
             String routeId,

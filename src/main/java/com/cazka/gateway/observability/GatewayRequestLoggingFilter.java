@@ -15,6 +15,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
@@ -45,6 +46,22 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
 
     private static final int MAX_REQUEST_ID_LENGTH = 128;
+    private static final Pattern SAFE_REQUEST_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9._:-]+$");
+    private static final String ACCESS_LOG_FORMAT =
+            "Gateway request completed method={} routeId={} downstreamService={} pathTemplate={}"
+                    + " clientIp={} status={} outcome={} durationMs={}";
+    private static final List<String> MANAGED_MDC_KEYS =
+            List.of(
+                    "requestId",
+                    "operation",
+                    "routeId",
+                    "downstreamService",
+                    "clientIp",
+                    "httpMethod",
+                    "httpPath",
+                    "httpStatus",
+                    "durationMs",
+                    "outcome");
 
     private final GatewayMetrics metrics;
     private final GatewayProperties gatewayProperties;
@@ -69,13 +86,7 @@ public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         RouteMatch routeMatch = routeCatalog.resolve(method, path);
 
-        MDC.put("requestId", requestId);
-        MDC.put("operation", routeMatch.getOperation());
-        MDC.put("routeId", routeMatch.getRouteId());
-        MDC.put("downstreamService", routeMatch.getDownstreamService());
-        MDC.put("clientIp", clientIp);
-        MDC.put("httpMethod", method);
-        MDC.put("httpPath", routeMatch.getPathTemplate());
+        populateRequestMdc(requestId, routeMatch, clientIp, method);
         response.setHeader(GatewayHeaders.REQUEST_ID, requestId);
 
         HttpServletRequest wrappedRequest = wrapWithRequestId(request, requestId);
@@ -108,16 +119,7 @@ public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
                     duration);
             logAccess(method, routeMatch, clientIp, status, outcome, duration, failure);
 
-            MDC.remove("requestId");
-            MDC.remove("operation");
-            MDC.remove("routeId");
-            MDC.remove("downstreamService");
-            MDC.remove("clientIp");
-            MDC.remove("httpMethod");
-            MDC.remove("httpPath");
-            MDC.remove("httpStatus");
-            MDC.remove("durationMs");
-            MDC.remove("outcome");
+            MANAGED_MDC_KEYS.forEach(MDC::remove);
         }
     }
 
@@ -130,10 +132,22 @@ public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
             return UUID.randomUUID().toString();
         }
         String trimmed = raw.trim();
-        if (trimmed.length() > MAX_REQUEST_ID_LENGTH || !trimmed.matches("^[a-zA-Z0-9._:-]+$")) {
+        if (trimmed.length() > MAX_REQUEST_ID_LENGTH
+                || !SAFE_REQUEST_ID_PATTERN.matcher(trimmed).matches()) {
             return UUID.randomUUID().toString();
         }
         return trimmed;
+    }
+
+    private static void populateRequestMdc(
+            String requestId, RouteMatch routeMatch, String clientIp, String method) {
+        MDC.put("requestId", requestId);
+        MDC.put("operation", routeMatch.getOperation());
+        MDC.put("routeId", routeMatch.getRouteId());
+        MDC.put("downstreamService", routeMatch.getDownstreamService());
+        MDC.put("clientIp", clientIp);
+        MDC.put("httpMethod", method);
+        MDC.put("httpPath", routeMatch.getPathTemplate());
     }
 
     private String resolveClientIp(HttpServletRequest request) {
@@ -178,7 +192,7 @@ public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
             Throwable failure) {
         if (failure != null || status >= 500) {
             log.error(
-                    "Gateway request completed method={} routeId={} downstreamService={} pathTemplate={} clientIp={} status={} outcome={} durationMs={}",
+                    ACCESS_LOG_FORMAT,
                     method,
                     routeMatch.getRouteId(),
                     routeMatch.getDownstreamService(),
@@ -190,7 +204,7 @@ public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
                     failure);
         } else if (status >= 400) {
             log.warn(
-                    "Gateway request completed method={} routeId={} downstreamService={} pathTemplate={} clientIp={} status={} outcome={} durationMs={}",
+                    ACCESS_LOG_FORMAT,
                     method,
                     routeMatch.getRouteId(),
                     routeMatch.getDownstreamService(),
@@ -201,7 +215,7 @@ public class GatewayRequestLoggingFilter extends OncePerRequestFilter {
                     duration.toMillis());
         } else {
             log.info(
-                    "Gateway request completed method={} routeId={} downstreamService={} pathTemplate={} clientIp={} status={} outcome={} durationMs={}",
+                    ACCESS_LOG_FORMAT,
                     method,
                     routeMatch.getRouteId(),
                     routeMatch.getDownstreamService(),

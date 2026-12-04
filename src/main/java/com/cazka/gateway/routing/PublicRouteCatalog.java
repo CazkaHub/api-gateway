@@ -6,8 +6,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import lombok.AllArgsConstructor;
+import java.util.regex.Pattern;
 import lombok.Getter;
+import lombok.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.server.PathContainer;
 import org.springframework.stereotype.Component;
@@ -43,227 +45,17 @@ public class PublicRouteCatalog {
     public static final String SERVICE_NONE = "none";
 
     private static final PathPatternParser PATTERN_PARSER = new PathPatternParser();
+    private static final Pattern MULTIPLE_SLASHES = Pattern.compile("/+");
 
     @Getter private final List<RouteGroup> routeGroups;
     private final List<CompiledEndpoint> compiledEndpoints;
 
+    @Autowired
     public PublicRouteCatalog(GatewayProperties properties) {
-        GatewayProperties.Routes routes = properties.getGateway().getRoutes();
-
-        List<RouteGroup> groups =
-                List.of(
-                        new RouteGroup(
-                                "auth-routes",
-                                "auth-service",
-                                URI.create(routes.getAuthServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-AUTH-01",
-                                                HttpMethod.POST,
-                                                "/api/v1/auth/login"),
-                                        new EndpointSpec(
-                                                "API-AUTH-02",
-                                                HttpMethod.POST,
-                                                "/api/v1/auth/refresh"),
-                                        new EndpointSpec(
-                                                "API-AUTH-03",
-                                                HttpMethod.POST,
-                                                "/api/v1/auth/logout"),
-                                        new EndpointSpec(
-                                                "API-AUTH-04", HttpMethod.GET, "/api/v1/auth/me"),
-                                        new EndpointSpec(
-                                                "API-AUTH-05",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/auth/me"),
-                                        new EndpointSpec(
-                                                "API-AUTH-06",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/auth/me/password"),
-                                        new EndpointSpec(
-                                                "API-AUTH-07",
-                                                HttpMethod.GET,
-                                                "/api/v1/auth/users"),
-                                        new EndpointSpec(
-                                                "API-AUTH-08",
-                                                HttpMethod.POST,
-                                                "/api/v1/auth/users"),
-                                        new EndpointSpec(
-                                                "API-AUTH-09",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/auth/users/{userId}"),
-                                        new EndpointSpec(
-                                                "API-AUTH-10",
-                                                HttpMethod.DELETE,
-                                                "/api/v1/auth/users/{userId}"))),
-                        // Conflict A: Core locker operations MUST precede Registry
-                        // /api/v1/lockers/**
-                        new RouteGroup(
-                                "core-locker-routes",
-                                "core-service",
-                                URI.create(routes.getCoreServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-CORE-01",
-                                                HttpMethod.POST,
-                                                "/api/v1/lockers/{lockerId}/manual-unlock"),
-                                        new EndpointSpec(
-                                                "API-CORE-02",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/lockers/{lockerId}/service-status"))),
-                        // Conflict B: Session realtime states MUST precede Registry
-                        // /api/v1/stations/**
-                        new RouteGroup(
-                                "session-realtime-states-route",
-                                "session-service",
-                                URI.create(routes.getSessionServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-SES-04",
-                                                HttpMethod.GET,
-                                                "/api/v1/stations/{stationId}/realtime-states"))),
-                        // Device Registry routes
-                        new RouteGroup(
-                                "registry-routes",
-                                "device-registry-service",
-                                URI.create(routes.getDeviceRegistryServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-REG-01", HttpMethod.GET, "/api/v1/stations"),
-                                        new EndpointSpec(
-                                                "API-REG-02", HttpMethod.POST, "/api/v1/stations"),
-                                        new EndpointSpec(
-                                                "API-REG-03",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/stations/{stationId}"),
-                                        new EndpointSpec(
-                                                "API-REG-04",
-                                                HttpMethod.GET,
-                                                "/api/v1/stations/{stationId}/lockers"),
-                                        new EndpointSpec(
-                                                "API-REG-05",
-                                                HttpMethod.POST,
-                                                "/api/v1/stations/{stationId}/lockers"),
-                                        new EndpointSpec(
-                                                "API-REG-06",
-                                                HttpMethod.POST,
-                                                "/api/v1/lockers/{lockerId}/replace-device"),
-                                        new EndpointSpec(
-                                                "API-REG-07",
-                                                HttpMethod.POST,
-                                                "/api/v1/devices/{deviceId}/revoke"),
-                                        new EndpointSpec(
-                                                "API-REG-08",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/lockers/{lockerId}"),
-                                        new EndpointSpec(
-                                                "API-REG-HISTORY",
-                                                HttpMethod.GET,
-                                                "/api/v1/lockers/{lockerId}/devices-history"),
-                                        new EndpointSpec(
-                                                "API-REG-09",
-                                                HttpMethod.GET,
-                                                "/api/v1/registry/audit-logs"),
-                                        new EndpointSpec(
-                                                "API-REG-09-ALIAS",
-                                                HttpMethod.GET,
-                                                "/api/v1/device-registry/audit-logs"))),
-                        // Billing routes
-                        new RouteGroup(
-                                "billing-routes",
-                                "billing-service",
-                                URI.create(routes.getBillingServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-BIL-01",
-                                                HttpMethod.GET,
-                                                "/api/v1/tariffs/active"),
-                                        new EndpointSpec(
-                                                "API-BIL-02",
-                                                HttpMethod.GET,
-                                                "/api/v1/tariffs/history"),
-                                        new EndpointSpec(
-                                                "API-BIL-03", HttpMethod.POST, "/api/v1/tariffs"))),
-                        // Card routes (dropped API-CRD-03 /topup intentionally omitted)
-                        new RouteGroup(
-                                "card-routes",
-                                "card-service",
-                                URI.create(routes.getCardServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-CRD-01", HttpMethod.GET, "/api/v1/cards"),
-                                        new EndpointSpec(
-                                                "API-CRD-02", HttpMethod.POST, "/api/v1/cards"),
-                                        new EndpointSpec(
-                                                "API-CRD-STATUS",
-                                                HttpMethod.PATCH,
-                                                "/api/v1/cards/{cardId}/status"))),
-                        // Session routes (export-csv MUST precede {sessionId} for exact template
-                        // matching)
-                        new RouteGroup(
-                                "session-routes",
-                                "session-service",
-                                URI.create(routes.getSessionServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-SES-01", HttpMethod.GET, "/api/v1/sessions"),
-                                        new EndpointSpec(
-                                                "API-SES-02",
-                                                HttpMethod.GET,
-                                                "/api/v1/sessions/export-csv"),
-                                        new EndpointSpec(
-                                                "API-SES-03",
-                                                HttpMethod.GET,
-                                                "/api/v1/sessions/{sessionId}"))),
-                        // Telemetry routes (dropped API-TEL-02/03 /thresholds intentionally
-                        // omitted)
-                        new RouteGroup(
-                                "telemetry-routes",
-                                "telemetry-service",
-                                URI.create(routes.getTelemetryServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-TEL-01",
-                                                HttpMethod.GET,
-                                                "/api/v1/telemetry/sessions/{sessionId}/power-curve"))),
-                        // Analytics routes
-                        new RouteGroup(
-                                "analytics-routes",
-                                "analytics-service",
-                                URI.create(routes.getAnalyticsServiceUri()),
-                                List.of(
-                                        new EndpointSpec(
-                                                "API-ANL-01",
-                                                HttpMethod.GET,
-                                                "/api/v1/analytics/realtime-overview"),
-                                        new EndpointSpec(
-                                                "API-ANL-02",
-                                                HttpMethod.GET,
-                                                "/api/v1/analytics/period-summary"),
-                                        new EndpointSpec(
-                                                "API-ANL-03",
-                                                HttpMethod.GET,
-                                                "/api/v1/analytics/trends"),
-                                        new EndpointSpec(
-                                                "API-ANL-04",
-                                                HttpMethod.GET,
-                                                "/api/v1/analytics/utilization"))));
-
+        List<RouteGroup> groups = buildRouteGroups(properties.getGateway().getRoutes());
         validateCatalog(groups);
         this.routeGroups = groups;
-        this.compiledEndpoints =
-                groups.stream()
-                        .flatMap(group ->
-                                group.getEndpoints().stream()
-                                        .map(endpoint ->
-                                                new CompiledEndpoint(
-                                                        group.getRouteId(),
-                                                        group.getDownstreamService(),
-                                                        endpoint.getApiId(),
-                                                        endpoint.getMethod(),
-                                                        endpoint.getPathPattern(),
-                                                        PATTERN_PARSER.parse(
-                                                                endpoint.getPathPattern()))))
-                        .toList();
+        this.compiledEndpoints = compileEndpoints(groups);
     }
 
     /**
@@ -274,9 +66,8 @@ public class PublicRouteCatalog {
         if (path == null || path.isBlank()) {
             return RouteMatch.unmatched();
         }
-        String normalizedPath = path.trim().replaceAll("/+", "/");
-        String lowerPath = normalizedPath.toLowerCase(Locale.ROOT);
-        if ("/internal".equals(lowerPath) || lowerPath.startsWith("/internal/")) {
+        String normalizedPath = normalizePath(path);
+        if (isNormalizedInternalPath(normalizedPath)) {
             return RouteMatch.blockedInternal();
         }
 
@@ -293,6 +84,165 @@ public class PublicRouteCatalog {
             }
         }
         return RouteMatch.unmatched();
+    }
+
+    /**
+     * Checks whether the given raw request path resolves to the {@code /internal} namespace after
+     * normalizing repeated slashes and case.
+     */
+    public static boolean isInternalPath(String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            return false;
+        }
+        return isNormalizedInternalPath(normalizePath(rawPath));
+    }
+
+    private static String normalizePath(String rawPath) {
+        return MULTIPLE_SLASHES.matcher(rawPath.trim()).replaceAll("/");
+    }
+
+    private static boolean isNormalizedInternalPath(String normalizedPath) {
+        String lowerPath = normalizedPath.toLowerCase(Locale.ROOT);
+        return "/internal".equals(lowerPath) || lowerPath.startsWith("/internal/");
+    }
+
+    private static List<RouteGroup> buildRouteGroups(GatewayProperties.Routes routes) {
+        return List.of(
+                routeGroup(
+                        "auth-routes",
+                        "auth-service",
+                        routes.getAuthServiceUri(),
+                        endpoint("API-AUTH-01", HttpMethod.POST, "/api/v1/auth/login"),
+                        endpoint("API-AUTH-02", HttpMethod.POST, "/api/v1/auth/refresh"),
+                        endpoint("API-AUTH-03", HttpMethod.POST, "/api/v1/auth/logout"),
+                        endpoint("API-AUTH-04", HttpMethod.GET, "/api/v1/auth/me")),
+                // Conflict A: Core locker operations MUST precede Registry /api/v1/lockers/**
+                routeGroup(
+                        "core-locker-routes",
+                        "core-service",
+                        routes.getCoreServiceUri(),
+                        endpoint(
+                                "API-CORE-01",
+                                HttpMethod.POST,
+                                "/api/v1/lockers/{lockerId}/manual-unlock"),
+                        endpoint(
+                                "API-CORE-02",
+                                HttpMethod.PATCH,
+                                "/api/v1/lockers/{lockerId}/service-status")),
+                // Conflict B: Session realtime states MUST precede Registry /api/v1/stations/**
+                routeGroup(
+                        "session-realtime-states-route",
+                        "session-service",
+                        routes.getSessionServiceUri(),
+                        endpoint(
+                                "API-SES-04",
+                                HttpMethod.GET,
+                                "/api/v1/stations/{stationId}/realtime-states")),
+                // Device Registry routes
+                routeGroup(
+                        "registry-routes",
+                        "device-registry-service",
+                        routes.getDeviceRegistryServiceUri(),
+                        endpoint("API-REG-01", HttpMethod.GET, "/api/v1/stations"),
+                        endpoint("API-REG-02", HttpMethod.POST, "/api/v1/stations"),
+                        endpoint("API-REG-03", HttpMethod.PATCH, "/api/v1/stations/{stationId}"),
+                        endpoint(
+                                "API-REG-04",
+                                HttpMethod.GET,
+                                "/api/v1/stations/{stationId}/lockers"),
+                        endpoint(
+                                "API-REG-05",
+                                HttpMethod.POST,
+                                "/api/v1/stations/{stationId}/lockers"),
+                        endpoint(
+                                "API-REG-06",
+                                HttpMethod.POST,
+                                "/api/v1/lockers/{lockerId}/replace-device"),
+                        endpoint(
+                                "API-REG-07", HttpMethod.POST, "/api/v1/devices/{deviceId}/revoke"),
+                        endpoint("API-REG-08", HttpMethod.PATCH, "/api/v1/lockers/{lockerId}"),
+                        endpoint(
+                                "API-REG-HISTORY",
+                                HttpMethod.GET,
+                                "/api/v1/lockers/{lockerId}/devices-history"),
+                        endpoint("API-REG-09", HttpMethod.GET, "/api/v1/registry/audit-logs"),
+                        endpoint(
+                                "API-REG-09-ALIAS",
+                                HttpMethod.GET,
+                                "/api/v1/device-registry/audit-logs")),
+                // Billing routes
+                routeGroup(
+                        "billing-routes",
+                        "billing-service",
+                        routes.getBillingServiceUri(),
+                        endpoint("API-BIL-01", HttpMethod.GET, "/api/v1/tariffs/active"),
+                        endpoint("API-BIL-02", HttpMethod.GET, "/api/v1/tariffs/history"),
+                        endpoint("API-BIL-03", HttpMethod.POST, "/api/v1/tariffs")),
+                // Card routes (dropped API-CRD-03 /topup intentionally omitted)
+                routeGroup(
+                        "card-routes",
+                        "card-service",
+                        routes.getCardServiceUri(),
+                        endpoint("API-CRD-01", HttpMethod.GET, "/api/v1/cards"),
+                        endpoint("API-CRD-02", HttpMethod.POST, "/api/v1/cards"),
+                        endpoint(
+                                "API-CRD-STATUS",
+                                HttpMethod.PATCH,
+                                "/api/v1/cards/{cardId}/status")),
+                // Session routes (export-csv MUST precede {sessionId} for exact template matching)
+                routeGroup(
+                        "session-routes",
+                        "session-service",
+                        routes.getSessionServiceUri(),
+                        endpoint("API-SES-01", HttpMethod.GET, "/api/v1/sessions"),
+                        endpoint("API-SES-02", HttpMethod.GET, "/api/v1/sessions/export-csv"),
+                        endpoint("API-SES-03", HttpMethod.GET, "/api/v1/sessions/{sessionId}")),
+                // Telemetry routes (dropped API-TEL-02/03 /thresholds intentionally omitted)
+                routeGroup(
+                        "telemetry-routes",
+                        "telemetry-service",
+                        routes.getTelemetryServiceUri(),
+                        endpoint(
+                                "API-TEL-01",
+                                HttpMethod.GET,
+                                "/api/v1/telemetry/sessions/{sessionId}/power-curve")),
+                // Analytics routes
+                routeGroup(
+                        "analytics-routes",
+                        "analytics-service",
+                        routes.getAnalyticsServiceUri(),
+                        endpoint(
+                                "API-ANL-01",
+                                HttpMethod.GET,
+                                "/api/v1/analytics/realtime-overview"),
+                        endpoint("API-ANL-02", HttpMethod.GET, "/api/v1/analytics/period-summary"),
+                        endpoint("API-ANL-03", HttpMethod.GET, "/api/v1/analytics/trends"),
+                        endpoint("API-ANL-04", HttpMethod.GET, "/api/v1/analytics/utilization")));
+    }
+
+    private static RouteGroup routeGroup(
+            String routeId, String downstreamService, String targetUri, EndpointSpec... endpoints) {
+        return new RouteGroup(
+                routeId, downstreamService, URI.create(targetUri), List.of(endpoints));
+    }
+
+    private static EndpointSpec endpoint(String apiId, HttpMethod method, String pathPattern) {
+        return new EndpointSpec(apiId, method, pathPattern);
+    }
+
+    private static List<CompiledEndpoint> compileEndpoints(List<RouteGroup> groups) {
+        return groups.stream()
+                .flatMap(group ->
+                        group.getEndpoints().stream()
+                                .map(endpoint ->
+                                        new CompiledEndpoint(
+                                                group.getRouteId(),
+                                                group.getDownstreamService(),
+                                                endpoint.getApiId(),
+                                                endpoint.getMethod(),
+                                                endpoint.getPathPattern(),
+                                                PATTERN_PARSER.parse(endpoint.getPathPattern()))))
+                .toList();
     }
 
     private static void validateCatalog(List<RouteGroup> groups) {
@@ -325,35 +275,32 @@ public class PublicRouteCatalog {
     }
 
     /** Logical group of public endpoints forwarded to a single downstream microservice. */
-    @Getter
-    @AllArgsConstructor
+    @Value
     public static class RouteGroup {
 
-        private final String routeId;
-        private final String downstreamService;
-        private final URI targetUri;
-        private final List<EndpointSpec> endpoints;
+        String routeId;
+        String downstreamService;
+        URI targetUri;
+        List<EndpointSpec> endpoints;
     }
 
     /** Single explicitly allowlisted public API endpoint. */
-    @Getter
-    @AllArgsConstructor
+    @Value
     public static class EndpointSpec {
 
-        private final String apiId;
-        private final HttpMethod method;
-        private final String pathPattern;
+        String apiId;
+        HttpMethod method;
+        String pathPattern;
     }
 
     /** Low-cardinality route resolution metadata for observability. */
-    @Getter
-    @AllArgsConstructor
+    @Value
     public static class RouteMatch {
 
-        private final String routeId;
-        private final String downstreamService;
-        private final String operation;
-        private final String pathTemplate;
+        String routeId;
+        String downstreamService;
+        String operation;
+        String pathTemplate;
 
         public static RouteMatch blockedInternal() {
             return new RouteMatch(
@@ -369,15 +316,14 @@ public class PublicRouteCatalog {
         }
     }
 
-    @Getter
-    @AllArgsConstructor
+    @Value
     private static class CompiledEndpoint {
 
-        private final String routeId;
-        private final String downstreamService;
-        private final String apiId;
-        private final HttpMethod method;
-        private final String pathPattern;
-        private final PathPattern compiledPattern;
+        String routeId;
+        String downstreamService;
+        String apiId;
+        HttpMethod method;
+        String pathPattern;
+        PathPattern compiledPattern;
     }
 }

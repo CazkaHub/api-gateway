@@ -2,8 +2,8 @@ package com.cazka.gateway.config;
 
 import java.util.ArrayList;
 import java.util.List;
-import lombok.Getter;
-import lombok.Setter;
+import lombok.Data;
+import lombok.ToString;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -13,8 +13,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * <p>Values are resolved from Spring Cloud Config Server ({@code api-gateway.yml} and shared {@code
  * jwt} / {@code observability} profiles) with local development defaults.
  */
-@Getter
-@Setter
+@Data
 @ConfigurationProperties(prefix = "cazka")
 public class GatewayProperties {
 
@@ -22,28 +21,25 @@ public class GatewayProperties {
     private Gateway gateway = new Gateway();
 
     /** Security-related gateway properties. */
-    @Getter
-    @Setter
+    @Data
     public static class Security {
 
         private Jwt jwt = new Jwt();
     }
 
     /** RS256 JWT edge verification settings. */
-    @Getter
-    @Setter
+    @Data
     public static class Jwt {
 
         /** PEM-encoded X.509 RSA public key used to verify access token signatures. */
-        private String publicKey;
+        @ToString.Exclude private String publicKey;
 
         /** Expected {@code iss} claim matching Auth Service tokens. */
         private String issuer = "cazka-auth-service";
     }
 
     /** Core API Gateway routing, HTTP client, CORS, and edge proxy properties. */
-    @Getter
-    @Setter
+    @Data
     public static class Gateway {
 
         private Routes routes = new Routes();
@@ -58,8 +54,7 @@ public class GatewayProperties {
     }
 
     /** Target base URIs for each downstream CAZKA microservice. */
-    @Getter
-    @Setter
+    @Data
     public static class Routes {
 
         private String authServiceUri = "http://localhost:8083";
@@ -73,8 +68,7 @@ public class GatewayProperties {
     }
 
     /** Downstream HTTP connection and read timeout settings in milliseconds. */
-    @Getter
-    @Setter
+    @Data
     public static class Http {
 
         private int connectTimeoutMs = 3000;
@@ -82,8 +76,7 @@ public class GatewayProperties {
     }
 
     /** Central browser CORS policy applied at the API Gateway edge. */
-    @Getter
-    @Setter
+    @Data
     public static class Cors {
 
         private List<String> allowedOrigins = new ArrayList<>(List.of("http://localhost:3000"));

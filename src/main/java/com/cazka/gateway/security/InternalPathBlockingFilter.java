@@ -1,15 +1,14 @@
 package com.cazka.gateway.security;
 
-import com.cazka.gateway.common.response.ApiErrorResponse;
+import com.cazka.gateway.common.error.GatewayErrorCodes;
+import com.cazka.gateway.common.error.GatewayErrorResponseWriter;
 import com.cazka.gateway.observability.GatewayMetrics;
+import com.cazka.gateway.routing.PublicRouteCatalog;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.time.Clock;
-import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jspecify.annotations.NonNull;
@@ -17,10 +16,8 @@ import org.slf4j.MDC;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.ObjectMapper;
 
 /**
  * Explicit defense-in-depth edge guard that blocks all requests targeting internal
@@ -38,9 +35,8 @@ import tools.jackson.databind.ObjectMapper;
 @RequiredArgsConstructor
 public class InternalPathBlockingFilter extends OncePerRequestFilter {
 
-    private final ObjectMapper objectMapper;
     private final GatewayMetrics metrics;
-    private final Clock clock;
+    private final GatewayErrorResponseWriter errorResponseWriter;
 
     @Override
     protected void doFilterInternal(
@@ -51,27 +47,20 @@ public class InternalPathBlockingFilter extends OncePerRequestFilter {
         if (isInternalPath(request.getRequestURI()) || isInternalPath(request.getServletPath())) {
             String method = request.getMethod();
             metrics.recordInternalPathBlocked(method);
-            MDC.put("operation", "INTERNAL_PATH_BLOCK");
-            MDC.put("outcome", "BLOCKED");
-            MDC.put("errorCode", "ERR_NOT_FOUND");
-            try {
+            try (var _ = MDC.putCloseable("operation", "INTERNAL_PATH_BLOCK");
+                    var _ = MDC.putCloseable("outcome", "BLOCKED");
+                    var _ = MDC.putCloseable("errorCode", GatewayErrorCodes.NOT_FOUND)) {
                 log.warn(
                         "Blocked public gateway request to internal path method={} path={}",
                         method,
                         request.getRequestURI());
-            } finally {
-                MDC.remove("operation");
-                MDC.remove("outcome");
-                MDC.remove("errorCode");
             }
 
-            response.setStatus(HttpStatus.NOT_FOUND.value());
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            ApiErrorResponse body =
-                    ApiErrorResponse.of(
-                            "ERR_NOT_FOUND", "Endpoint or resource not found", clock.instant());
-            response.getWriter().write(objectMapper.writeValueAsString(body));
+            errorResponseWriter.write(
+                    response,
+                    HttpStatus.NOT_FOUND,
+                    GatewayErrorCodes.NOT_FOUND,
+                    "Endpoint or resource not found");
             return;
         }
 
@@ -83,10 +72,6 @@ public class InternalPathBlockingFilter extends OncePerRequestFilter {
      * normalizing repeated slashes and case.
      */
     static boolean isInternalPath(String rawPath) {
-        if (rawPath == null || rawPath.isBlank()) {
-            return false;
-        }
-        String normalized = rawPath.trim().replaceAll("/+", "/").toLowerCase(Locale.ROOT);
-        return "/internal".equals(normalized) || normalized.startsWith("/internal/");
+        return PublicRouteCatalog.isInternalPath(rawPath);
     }
 }

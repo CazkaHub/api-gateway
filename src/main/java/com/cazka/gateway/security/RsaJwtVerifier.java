@@ -1,5 +1,6 @@
 package com.cazka.gateway.security;
 
+import com.cazka.gateway.common.error.GatewayErrorCodes;
 import com.cazka.gateway.config.GatewayProperties;
 import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
@@ -13,11 +14,13 @@ import java.text.ParseException;
 import java.time.Clock;
 import java.util.Base64;
 import java.util.Date;
+import java.util.Set;
 import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
-import lombok.Getter;
-import org.springframework.stereotype.Component;
+import lombok.Value;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
 
 /**
  * Verifies RS256 bearer access JWTs issued by {@code auth-service} at the API Gateway edge.
@@ -26,13 +29,18 @@ import org.springframework.stereotype.Component;
  * public key, issuer ({@code iss}), expiration ({@code exp}), and required CAZKA claims ({@code
  * sub}, {@code username}, and {@code role} in {@code OWNER}/{@code OPERATOR}).
  */
-@Component
+@Service
 public class RsaJwtVerifier {
+
+    private static final String CLAIM_USERNAME = "username";
+    private static final String CLAIM_ROLE = "role";
+    private static final Set<String> ALLOWED_ROLES = Set.of("OWNER", "OPERATOR");
 
     private final RSAPublicKey publicKey;
     private final String issuer;
     private final Clock clock;
 
+    @Autowired
     public RsaJwtVerifier(GatewayProperties properties, Clock clock) {
         GatewayProperties.Jwt jwt = properties.getSecurity().getJwt();
         this.issuer = jwt.getIssuer();
@@ -68,11 +76,12 @@ public class RsaJwtVerifier {
                 return VerificationResult.expired();
             }
             UUID userId = UUID.fromString(claims.getSubject());
-            String username = claims.getStringClaim("username");
-            String role = claims.getStringClaim("role");
+            String username = claims.getStringClaim(CLAIM_USERNAME);
+            String role = claims.getStringClaim(CLAIM_ROLE);
             if (username == null
                     || username.isBlank()
-                    || (!"OWNER".equals(role) && !"OPERATOR".equals(role))) {
+                    || role == null
+                    || !ALLOWED_ROLES.contains(role)) {
                 return VerificationResult.unauthorized();
             }
             return VerificationResult.valid(new JwtPrincipal(userId, username, role));
@@ -102,23 +111,23 @@ public class RsaJwtVerifier {
     }
 
     /** Immutable outcome of an RS256 JWT verification attempt. */
-    @Getter
+    @Value
     @AllArgsConstructor(access = AccessLevel.PRIVATE)
     public static class VerificationResult {
 
-        private final JwtPrincipal principal;
-        private final String errorCode;
+        JwtPrincipal principal;
+        String errorCode;
 
         public static VerificationResult valid(JwtPrincipal principal) {
             return new VerificationResult(principal, null);
         }
 
         public static VerificationResult expired() {
-            return new VerificationResult(null, "ERR_TOKEN_EXPIRED");
+            return new VerificationResult(null, GatewayErrorCodes.TOKEN_EXPIRED);
         }
 
         public static VerificationResult unauthorized() {
-            return new VerificationResult(null, "ERR_UNAUTHORIZED");
+            return new VerificationResult(null, GatewayErrorCodes.UNAUTHORIZED);
         }
 
         public boolean isValid() {

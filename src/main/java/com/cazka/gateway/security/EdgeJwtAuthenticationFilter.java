@@ -1,14 +1,13 @@
 package com.cazka.gateway.security;
 
-import com.cazka.gateway.common.response.ApiErrorResponse;
+import com.cazka.gateway.common.error.GatewayErrorCodes;
+import com.cazka.gateway.common.error.GatewayErrorResponseWriter;
 import com.cazka.gateway.observability.GatewayMetrics;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,12 +15,12 @@ import org.jspecify.annotations.NonNull;
 import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
-import tools.jackson.databind.ObjectMapper;
 
 /**
  * Edge RS256 JWT authentication filter executed within the Spring Security filter chain.
@@ -34,15 +33,15 @@ import tools.jackson.databind.ObjectMapper;
  * <p>Tokens and {@code Authorization} header values are never written to logs or error responses.
  */
 @Slf4j
+@Component
 @RequiredArgsConstructor
 public class EdgeJwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final RsaJwtVerifier jwtVerifier;
-    private final ObjectMapper objectMapper;
     private final GatewayMetrics metrics;
-    private final Clock clock;
+    private final GatewayErrorResponseWriter errorResponseWriter;
 
     @Override
     protected boolean shouldNotFilter(@NonNull HttpServletRequest request) {
@@ -82,11 +81,12 @@ public class EdgeJwtAuthenticationFilter extends OncePerRequestFilter {
         if (!result.isValid()) {
             String errorCode = result.getErrorCode();
             String message =
-                    "ERR_TOKEN_EXPIRED".equals(errorCode)
+                    GatewayErrorCodes.TOKEN_EXPIRED.equals(errorCode)
                             ? "Authentication token has expired"
                             : "Authentication token is invalid";
             logTokenRejection(errorCode);
-            writeUnauthorized(response, errorCode, message);
+            SecurityContextHolder.clearContext();
+            errorResponseWriter.write(response, HttpStatus.UNAUTHORIZED, errorCode, message);
             return;
         }
 
@@ -97,36 +97,19 @@ public class EdgeJwtAuthenticationFilter extends OncePerRequestFilter {
                         null,
                         List.of(new SimpleGrantedAuthority("ROLE_" + principal.getRole())));
         SecurityContextHolder.getContext().setAuthentication(auth);
-        MDC.put("userId", principal.getUserId().toString());
-        try {
+        try (var _ = MDC.putCloseable("userId", principal.getUserId().toString())) {
             filterChain.doFilter(request, response);
         } finally {
-            MDC.remove("userId");
             SecurityContextHolder.clearContext();
         }
     }
 
     private void logTokenRejection(String errorCode) {
         metrics.recordAuthRejected(errorCode);
-        MDC.put("operation", "TOKEN_VALIDATE");
-        MDC.put("outcome", "REJECTED");
-        MDC.put("errorCode", errorCode);
-        try {
+        try (var _ = MDC.putCloseable("operation", "TOKEN_VALIDATE");
+                var _ = MDC.putCloseable("outcome", "REJECTED");
+                var _ = MDC.putCloseable("errorCode", errorCode)) {
             log.warn("Edge bearer access token rejected errorCode={}", errorCode);
-        } finally {
-            MDC.remove("operation");
-            MDC.remove("outcome");
-            MDC.remove("errorCode");
         }
-    }
-
-    private void writeUnauthorized(HttpServletResponse response, String code, String message)
-            throws IOException {
-        SecurityContextHolder.clearContext();
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        ApiErrorResponse body = ApiErrorResponse.of(code, message, clock.instant());
-        response.getWriter().write(objectMapper.writeValueAsString(body));
     }
 }

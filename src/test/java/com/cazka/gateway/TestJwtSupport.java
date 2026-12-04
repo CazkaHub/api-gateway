@@ -14,13 +14,13 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Date;
 import java.util.UUID;
+import lombok.experimental.UtilityClass;
 
 /** Ephemeral RSA-2048 key pair and RS256 JWT factory used exclusively by automated tests. */
-public final class TestJwtSupport {
+@UtilityClass
+public class TestJwtSupport {
 
     private static final KeyPair KEY_PAIR = generateKeyPair();
-
-    private TestJwtSupport() {}
 
     private static KeyPair generateKeyPair() {
         try {
